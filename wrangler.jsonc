@@ -28,10 +28,7 @@
   // rotated Clerk `__client` cookie: a rotation has nowhere else to persist, so
   // without KV gateway mode dies the moment Clerk issues a replacement and the
   // cookie has to be re-captured by hand (see utils/clerk-token.ts).
-  // NOTE: replace the id below with your own namespace, created via
-  // `wrangler kv namespace create MODEL_CACHE` — the upstream id belongs to
-  // the original author's account.
   "kv_namespaces": [
-    { "binding": "MODEL_CACHE", "id": "REPLACE_WITH_YOUR_MODEL_CACHE_KV_ID" }
+    { "binding": "MODEL_CACHE", "id": "890989af9f984eb18a2a765a1f12d39a" }
   ]
 }
