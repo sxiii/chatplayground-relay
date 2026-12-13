@@ -1,4 +1,3 @@
-
 import type { OpenAIErrorEnvelope } from "../types/openai";
 
 export class OpenAIHTTPError extends Error {
@@ -61,17 +60,27 @@ export function upstreamError(
   upstreamStatus: number,
   message: string,
 ): OpenAIHTTPError {
-  // Client-side errors should remain client-side errors.
-  // Server-side errors are reported as 502.
-  const status =
-    upstreamStatus >= 400 && upstreamStatus < 500
-      ? upstreamStatus
-      : 502;
+  // A status below 400 reaching here means upstream answered "fine" with
+  // something unusable — a 204, or a 200 whose body is missing or unparseable.
+  // That is a gateway failure, and reporting it verbatim would hand the caller
+  // `upstream_200`: a code that reads like the call worked.
+  const status = upstreamStatus >= 400 ? upstreamStatus : 502;
 
+  // These mean "this request was rejected", not "the gateway broke", so they
+  // keep their own status. Folding them into 502 makes OpenAI-compatible
+  // clients mishandle both: a permission failure gets retried forever, and a
+  // rate limit never reaches the SDK's RateLimitError backoff path.
+  // Upstream sends no Retry-After with its 429, so there is none to forward.
+  const passthrough: Record<number, string> = {
+    401: "permission_denied",
+    403: "permission_denied",
+    429: "rate_limit_error",
+  };
+  const type = passthrough[status];
   return new OpenAIHTTPError(
-    status,
+    type ? status : 502,
     message,
-    status < 500 ? "invalid_request_error" : "upstream_error",
-    `upstream_${upstreamStatus}`,
+    type ?? "upstream_error",
+    `upstream_${status}`,
   );
 }

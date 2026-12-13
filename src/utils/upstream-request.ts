@@ -1,74 +1,82 @@
-import type { UpstreamEndpoint } from "../constants/endpoints";
 import type { ModelEntry } from "../constants/models";
-import type { ChatCompletionRequest } from "../types/openai";
-import type { UpstreamChatRequest, UpstreamMessage } from "../types/upstream";
-
-export interface BuiltUpstreamRequest {
-  endpoint: UpstreamEndpoint;
-  body: UpstreamChatRequest;
-}
+import type { ChatCompletionRequest, OpenAIMessage } from "../types/openai";
+import type { UpstreamChatRequest } from "../types/upstream";
+import { invalidRequest } from "./errors";
+import { MAX_IMAGES } from "./upstream-upload";
 
 export function buildUpstreamRequest(
   req: ChatCompletionRequest,
   model: ModelEntry,
-): BuiltUpstreamRequest {
-  // chatplayground accepts the same content shape as OpenAI (string or
-  // ContentPart[]), so we pass `content` through unchanged. The only
-  // role normalization: collapse "tool" → "user" (no endpoint has a tool role).
-  // Filter out messages with null content (e.g. Zed sends system messages
-  // with content: null when no system prompt is configured).
-  const messages: UpstreamMessage[] = req.messages
-    .filter((msg) => msg.content != null)
-    .map((msg) => ({
-      role: msg.role === "tool" ? "user" : msg.role,
-      content: msg.content,
-    }));
-
+): UpstreamChatRequest {
   // OpenAI `metadata.save` extension → !noSave. Default: don't pollute the
   // caller's chatplayground history with API traffic (noSave=true).
   const save = req.metadata?.save ?? false;
-
-  // Fields shared by all three endpoints.
-  const base = {
-    messages,
-    chatId: req.user ?? "", // OpenAI `user` → chatplayground `chatId`
-    isRegenerate: false,
-    promptTemplate: null,
-    fileUrl: null,
-    botId: model.upstreamBotId,
+  return {
+    modelSlug: model.id,
+    submissionId: crypto.randomUUID(),
+    message: { text: collapseHistory(req.messages) },
+    // OpenAI `user` → chatplayground conversationId (continue that chat)
+    ...(req.user ? { conversationId: req.user } : {}),
     noSave: !save,
   };
-
-  // The model identifier field differs per endpoint (see types/upstream.ts):
-  // azure wants the provider/model slug; perplexity wants a bare modelName;
-  // lmsys wants the bare name in `model`. perplexity/lmsys also take an
-  // apiKey — null means "use chatplayground's own upstream key" (the relay
-  // is BYO-less, so always null).
-  const endpoint = model.endpoint;
-  switch (endpoint) {
-    case "azure":
-      return { endpoint, body: { ...base, model: model.upstreamModel } };
-    case "perplexity":
-      return {
-        endpoint,
-        body: { ...base, modelName: model.modelName, apiKey: null },
-      };
-    case "lmsys":
-      return {
-        endpoint,
-        body: { ...base, model: model.modelName, apiKey: null },
-      };
-  }
 }
 
-export function endpointUrl(
-  endpoint: UpstreamEndpoint,
-  baseChatUrl: string,
-): string {
-  // The three chat endpoints are siblings under /api/chat/. Resolving the
-  // endpoint name relative to the configured azure URL yields the others, so
-  // a single UPSTREAM_CHAT_URL var repoints the whole set at one instance.
-  return new URL(endpoint, baseChatUrl).toString();
+const ROLE_LABEL = {
+  system: "System",
+  developer: "System",
+  user: "User",
+  assistant: "Assistant",
+  tool: "Tool",
+} as const;
+
+/**
+ * Upstream takes exactly one new prompt per call and keeps history
+ * server-side under `conversationId`. The relay is stateless, so fold the
+ * OpenAI history into one prompt as a role-labelled transcript.
+ */
+function collapseHistory(messages: OpenAIMessage[]): string {
+  const [only] = messages;
+  if (messages.length === 1 && only) return textOf(only.content);
+  return messages
+    .map((m) => {
+      const text = textOf(m.content);
+      return text ? `${ROLE_LABEL[m.role]}: ${text}` : `${ROLE_LABEL[m.role]}:`;
+    })
+    .join("\n\n");
+}
+
+// Image parts travel as `message.attachments` (see imageUrls), not in the text.
+function textOf(content: OpenAIMessage["content"]): string {
+  if (content === null) return "";
+  if (typeof content === "string") return content;
+  return content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+}
+
+/**
+ * Every image in the conversation, in order. Upstream takes images only as
+ * attachments of the one prompt, so a folded history carries all of them.
+ */
+export function imageUrls(messages: OpenAIMessage[]): string[] {
+  const urls = messages.flatMap((m) =>
+    Array.isArray(m.content)
+      ? m.content.flatMap((p) =>
+          p.type === "image_url" ? [p.image_url?.url] : [],
+        )
+      : [],
+  );
+  if (urls.some((u) => typeof u !== "string" || !u)) {
+    throw invalidRequest(
+      "Every image_url part needs an image_url.url.",
+      "messages",
+    );
+  }
+  if (urls.length > MAX_IMAGES) {
+    throw invalidRequest(
+      `At most ${MAX_IMAGES} images per request.`,
+      "messages",
+    );
+  }
+  return urls as string[];
 }
 
 export interface UpstreamHeaderEnv {
@@ -77,16 +85,16 @@ export interface UpstreamHeaderEnv {
 }
 
 export function buildUpstreamHeaders(
-  clerkUserId: string,
+  sessionToken: string,
   env: UpstreamHeaderEnv,
 ): HeadersInit {
-  // text/plain bypasses CORS preflight — chatplayground's frontend uses this
-  // exact content-type and the backend enforces it.
+  // The web client authenticates with the `__session` cookie; verified live
+  // that a Bearer header with the same JWT is accepted too.
   return {
-    "content-type": "text/plain;charset=UTF-8",
-    "x-clerk-user-id": clerkUserId,
+    "content-type": "application/json",
+    accept: "text/event-stream",
+    authorization: `Bearer ${sessionToken}`,
     origin: env.UPSTREAM_ORIGIN,
     referer: env.UPSTREAM_REFERER,
-    accept: "*/*",
   };
 }

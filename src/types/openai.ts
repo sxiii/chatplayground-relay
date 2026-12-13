@@ -11,15 +11,15 @@ export interface OpenAIContentPartImage {
   image_url: { url: string; detail?: "auto" | "low" | "high" };
 }
 
-export type OpenAIContentPart =
-  | OpenAIContentPartText
-  | OpenAIContentPartImage;
+export type OpenAIContentPart = OpenAIContentPartText | OpenAIContentPartImage;
 
 export type OpenAIMessageContent = string | OpenAIContentPart[];
 
 export interface OpenAIMessage {
-  role: "system" | "user" | "assistant" | "tool";
-  content: OpenAIMessageContent | null;   // null = Zed sends this when no system prompt set
+  // `developer` is the newer SDKs' name for `system`.
+  role: "system" | "developer" | "user" | "assistant" | "tool";
+  // null on an assistant turn that only carried tool_calls.
+  content: OpenAIMessageContent | null;
   name?: string;
 }
 
@@ -28,7 +28,7 @@ export interface ChatCompletionRequest {
   messages: OpenAIMessage[];
   stream?: boolean;
   // OpenAI extension fields we honor:
-  user?: string; // → chatplayground chatId (continue same chat)
+  user?: string; // → chatplayground conversationId (continue same chat)
   metadata?: { save?: boolean }; // → !noSave (default: noSave=true)
   // Fields accepted-and-ignored (no upstream equivalent):
   temperature?: number;

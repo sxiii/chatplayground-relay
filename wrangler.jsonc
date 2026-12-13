@@ -13,17 +13,25 @@
   },
 
   "vars": {
-    "UPSTREAM_CHAT_URL": "https://app.chatplayground.ai/api/chat/azure",
+    "UPSTREAM_CHAT_URL": "https://web.chatplayground.ai/api/chat",
     "UPSTREAM_ORIGIN": "https://web.chatplayground.ai",
     "UPSTREAM_REFERER": "https://web.chatplayground.ai/",
-    "UPSTREAM_UPLOAD_URL": "https://temp-file-host.chatplayground.ai/upload"
-  }
+    "CLERK_FAPI_URL": "https://clerk.chatplayground.ai"
 
-  // KV namespaces (model cache + rate limiter) — uncomment + fill IDs
-  // after running `wrangler kv namespace create MODEL_CACHE` etc.
-  //
-  // "kv_namespaces": [
-  //   { "binding": "MODEL_CACHE", "id": "" },
-  //   { "binding": "RATE_LIMIT", "id": "" }
-  // ]
+    // Uncomment once the account has premium access — exposes the 12
+    // premiumOnly models in /v1/models. Without it they 403 upstream.
+    // ,"PREMIUM_MODELS": "true"
+  },
+
+  // Two things live here. The model registry, so a cold isolate doesn't refetch
+  // the feed. And — the reason this binding is not optional in practice — the
+  // rotated Clerk `__client` cookie: a rotation has nowhere else to persist, so
+  // without KV gateway mode dies the moment Clerk issues a replacement and the
+  // cookie has to be re-captured by hand (see utils/clerk-token.ts).
+  // NOTE: replace the id below with your own namespace, created via
+  // `wrangler kv namespace create MODEL_CACHE` — the upstream id belongs to
+  // the original author's account.
+  "kv_namespaces": [
+    { "binding": "MODEL_CACHE", "id": "REPLACE_WITH_YOUR_MODEL_CACHE_KV_ID" }
+  ]
 }
